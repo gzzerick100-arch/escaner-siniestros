@@ -1,7 +1,775 @@
-<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Escaner 4.0 - prueba</title><style>body{font:16px Arial;background:#eef3f7;color:#17354c;max-width:650px;margin:auto;padding:16px;text-align:center}video,canvas{width:100%;border-radius:12px;background:#222}button,input{font:inherit;padding:13px;margin:5px;border-radius:8px}button{background:#004481;color:white;border:0}input{max-width:85%;font-size:24px}section{background:white;padding:16px;margin:14px 0;border-radius:12px}</style><h1>Escáner 4.0</h1><p>Laboratorio personal: solo folios ficticios</p><video id="v" autoplay muted playsinline></video><button id="start">Activar cámara</button><button id="stop">Detener cámara</button><button id="scan">Leer folio</button><p id="status">Cámara desactivada</p><canvas id="c" hidden></canvas><section><input id="f" placeholder="B00000000" maxlength="9"><button id="save">Confirmar y guardar</button><p id="msg"></p><h2>Capturados: <span id="n">0</span></h2><pre id="list"></pre><button id="csv">Descargar CSV</button></section><script type="module">
-const $=id=>document.getElementById(id);let stream,model,processor,tokenizer,busy=false;const rows=[];const status=t=>$('status').textContent=t;
-$('start').onclick=async()=>{try{if(stream)return;stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920}},audio:false});$('v').srcObject=stream;await $('v').play();status('Cámara activa. Acerca un solo folio y pulsa Leer folio.')}catch(e){status('Error de cámara: '+e.message)}};
-$('stop').onclick=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null;$('v').srcObject=null;status('Cámara desactivada')};
-$('scan').onclick=async()=>{if(busy||!stream||!$('v').videoWidth)return;busy=true;$('scan').disabled=true;try{const v=$('v'),c=$('c');c.width=v.videoWidth;c.height=Math.round(v.videoHeight*.35);c.getContext('2d').drawImage(v,0,v.videoHeight*.325,v.videoWidth,c.height,0,0,c.width,c.height);c.hidden=false;if(!model){status('Descargando modelo experimental; puede tardar varios minutos...');const m=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');const id='Xenova/trocr-small-handwritten';processor=await m.AutoProcessor.from_pretrained(id);tokenizer=await m.AutoTokenizer.from_pretrained(id);model=await m.VisionEncoderDecoderModel.from_pretrained(id,{device:'wasm',dtype:'q8'}); }status('Analizando...');const m=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2');const image=await m.RawImage.fromURL(c.toDataURL('image/png'));const inputs=await processor(image);const out=await model.generate({...inputs,max_new_tokens:24});const text=tokenizer.batch_decode(out,{skip_special_tokens:true})[0];const match=text.toUpperCase().replace(/\s/g,'').match(/B\d{8}(?!\d)/);$('f').value=match?.[0]||'';status('Lectura: '+text+' — verifica antes de guardar.')}catch(e){status('Error del modelo experimental: '+e.message)}finally{busy=false;$('scan').disabled=false}};
-$('save').onclick=()=>{const f=$('f').value.trim().toUpperCase();if(!/^B\d{8}$/.test(f)||rows.includes(f)){$('msg').textContent='Formato incorrecto o duplicado';return}rows.push(f);$('n').textContent=rows.length;$('list').textContent=rows.join('\n');$('f').value='';$('msg').textContent='Guardado: '+f};$('csv').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['SINIESTRO\n'+rows.join('\n')],{type:'text/csv'}));a.download='folios-prueba.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
-</script></html>
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escáner 5.0</title>
+
+<style>
+* { box-sizing: border-box; }
+body {
+    font: 17px system-ui;
+    background: #eef3f7;
+    color: #17354c;
+    margin: 0;
+    padding: 16px;
+    text-align: center;
+}
+main { max-width: 650px; margin: auto; }
+button, input {
+    font: inherit;
+    padding: 12px;
+    margin: 5px;
+    border-radius: 9px;
+}
+button {
+    background: #004481;
+    color: white;
+    border: 0;
+}
+button:disabled { opacity: .5; }
+input {
+    max-width: 95%;
+    text-align: center;
+    font-size: 26px;
+}
+video, canvas {
+    width: 100%;
+    display: block;
+    border-radius: 8px;
+}
+[hidden] { display: none !important; }
+.visor {
+    position: relative;
+    background: #222;
+    min-height: 100px;
+}
+.marco {
+    position: absolute;
+    left: 5%;
+    width: 90%;
+    top: 35%;
+    height: 30%;
+    border: 3px solid #00e676;
+    pointer-events: none;
+}
+section {
+    background: white;
+    padding: 12px;
+    margin: 12px 0;
+    border-radius: 12px;
+}
+#tiles {
+    display: flex;
+    gap: 4px;
+    justify-content: center;
+}
+#tiles canvas {
+    width: 10%;
+    image-rendering: pixelated;
+    background: white;
+}
+li { list-style: none; }
+</style>
+</head>
+
+<body>
+<main>
+
+<h1>Escáner 5.0</h1>
+<p>Laboratorio personal - Solo folios ficticios</p>
+<p>Encuadra únicamente los ocho números, sin la B.</p>
+
+<div class="visor">
+    <video id="v" autoplay muted playsinline></video>
+    <div class="marco"></div>
+</div>
+
+<button id="start">Activar cámara</button>
+<button id="stop">Detener cámara</button>
+<button id="scan">Leer números</button>
+
+<label>
+    <input type="checkbox" id="auto">
+    Lectura continua
+</label>
+
+<p id="status" role="status">Cámara desactivada</p>
+
+<section>
+    <canvas id="crop" hidden></canvas>
+    <div id="tiles"></div>
+    <p id="diag"></p>
+
+    <input id="f" maxlength="9"
+           placeholder="B00000000"
+           autocomplete="off">
+
+    <button id="save">Confirmar y guardar</button>
+    <button id="clear">Volver a leer</button>
+</section>
+
+<section>
+    <h2>Capturados: <span id="count">0</span></h2>
+    <ul id="list"></ul>
+    <button id="csv">Descargar CSV</button>
+</section>
+
+</main>
+
+<script>
+
+// Modelo integrado de reconocimiento de dígitos.
+// Pesos del clasificador.
+
+const compact = [
+[
+-0.00016,-1.00983,0.75014,-0.5007,-1.42871,
+-0.03173,-1.23811,1.01691,1.64942,-0.53455,
+-0.05737,1.37672,-1.77924,-2.62798,2.26108,
+-0.11341,1.78751,-2.36033,-2.59519,2.19122,
+-0.10001,-1.16692,0.79111,1.21306,-0.50251,
+-0.00015,-1.07855,0.20128,0.12529,-1.08394
+],
+[
+-0.08222,0.9099,-3.0174,-2.67467,1.38407,
+-0.97925,-2.33338,-0.2894,2.50139,-0.14762,
+-0.64218,1.64029,3.09967,0.10941,0.21505,
+-0.13649,0.13323,0.72942,-0.82383,-0.94751,
+-0.0546,0.1244,1.85016,0.15621,-1.94828,
+-0.06205,-0.07223,-0.17973,0.72678,2.45852
+],
+[
+0.14192,0.5639,1.12371,-1.06247,-0.10057,
+1.80635,1.62808,0.79891,0.67809,-0.03912,
+0.66103,-2.84405,-3.99231,0.41355,-0.48196,
+-0.18349,-2.04129,-0.30036,-2.59106,-2.53733,
+-0.005,0.8356,3.49401,1.02888,0.12962,
+0.10234,0.93294,0.03527,1.84923,2.26916
+],
+[
+-0.00288,1.26892,1.95193,2.0255,-0.12632,
+0.63205,0.44785,-1.62122,1.46487,0.5174,
+0.6992,-3.05183,-1.55007,-0.85036,-3.09793,
+-0.04717,-0.62601,-1.66817,1.43273,-0.3509,
+-0.01371,0.22221,-2.59315,0.72392,2.24593,
+-0.00164,1.58519,1.91615,0.73213,-0.24944
+],
+[
+-0.00138,-0.78103,-3.22892,-1.94182,-1.30232,
+-0.01334,-0.83727,-1.03473,-1.66746,-1.17907,
+1.04892,1.24197,0.3976,-0.16142,2.40312,
+1.25359,2.38762,1.09306,2.38599,1.68927,
+0.22164,-0.28772,1.8386,0.98646,-1.93663,
+-0.00137,-0.49673,-2.73133,-2.1464,-1.61117
+],
+[
+-0.00422,0.5409,0.8643,2.52171,2.92358,
+-0.59841,-0.21762,1.5603,-3.20665,-1.13976,
+-0.6,1.91899,2.02396,-1.42582,-2.20327,
+-0.12981,-1.12204,-1.40549,-0.66592,1.74992,
+-0.02958,-1.97325,-2.58876,0.74411,0.39312,
+-0.00356,0.1003,2.93512,-0.99182,-0.86245
+],
+[
+-0.00232,-1.29144,0.22637,-0.71933,-0.46052,
+-0.08822,-1.46933,-0.15178,-3.29508,-0.95657,
+-0.01214,0.88828,0.33312,-1.88836,-1.63394,
+0.12552,2.13516,1.60885,1.37838,0.25851,
+0.01356,0.27362,1.58867,0.67523,3.16333,
+-0.00179,-0.99188,-1.28933,2.21066,0.34848
+],
+[
+0.00003,0.50395,1.08297,1.9699,0.78639,
+0.21401,0.39961,-0.19368,1.22093,-0.05118,
+-0.33601,-0.58417,-2.47156,1.41023,1.57725,
+-0.32071,0.22439,1.55821,2.16908,1.23323,
+0.04792,-0.2583,0.11635,-2.54865,-1.38564,
+0.00002,0.80896,-2.06705,-3.96268,-0.87067
+],
+[
+-0.04746,-0.57837,-0.47844,0.75989,-1.4271,
+-0.79116,1.87735,-0.45573,-0.15997,2.61913,
+-0.60545,-1.76306,1.90794,1.22978,-0.81864,
+-0.23887,-1.40126,2.29424,0.4612,-3.46358,
+-0.07286,2.86553,-0.6743,-0.57834,0.61311,
+-0.03101,-0.68008,0.19118,0.95111,0.14976
+],
+[
+-0.0013,-0.12689,0.72535,-0.378,-0.2485,
+-0.1503,1.74283,0.37043,0.81446,0.91134,
+-0.156,1.17685,2.03089,3.79096,1.77923,
+-0.20917,-1.4773,-1.54943,-1.15137,0.17717,
+-0.00736,-0.63518,-3.82269,-2.40087,-0.77206,
+-0.00078,-0.10792,0.98844,0.50571,-0.54825
+]
+];
+
+const W = compact.map(values => {
+    const w = Array(64).fill(0);
+    for (let y = 0; y < 6; y++) {
+        for (let x = 0; x < 5; x++) {
+            w[(y + 1) * 8 + x + 1] =
+                values[y * 5 + x];
+        }
+    }
+    return w;
+});
+
+const bias = [
+    1.82929, 0.03985, -0.29793,
+    -0.69529, 3.3932, -0.74976,
+    -1.5778, 0.28446, -1.67962,
+    -0.54641
+];
+
+const $ = id => document.getElementById(id);
+
+let stream = null;
+let starting = false;
+let rows = [];
+let pause = 0;
+let session = 0;
+
+const status = text => {
+    $("status").textContent = text;
+};
+
+// Reconocimiento de un dígito.
+
+function predict(features) {
+
+    const scores = W.map((weights, i) =>
+        weights.reduce(
+            (sum, value, j) =>
+                sum + value * features[j],
+            bias[i]
+        )
+    );
+
+    const order = scores.map((_, i) => i)
+        .sort((a, b) => scores[b] - scores[a]);
+
+    return [
+        order[0],
+        scores[order[0]] - scores[order[1]]
+    ];
+}
+
+// Activación de la cámara.
+
+$("start").onclick = async () => {
+
+    if (stream || starting) return;
+
+    starting = true;
+    const current = ++session;
+
+    try {
+
+        status("Activando cámara...");
+
+        const next = await
+            navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: {
+                        ideal: "environment"
+                    },
+                    width: { ideal: 1920 }
+                },
+                audio: false
+            });
+
+        if (current !== session) {
+            next.getTracks().forEach(t => t.stop());
+            return;
+        }
+
+        stream = next;
+
+        $("v").srcObject = stream;
+
+        await $("v").play();
+
+        if (current === session) {
+            status("Encuadra los ocho dígitos");
+        }
+
+    } catch (error) {
+
+        stop();
+
+        status("Error de cámara: " + error.message);
+
+    } finally {
+
+        starting = false;
+    }
+};
+
+function stop() {
+
+    session++;
+
+    if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+    }
+
+    stream = null;
+
+    $("v").srcObject = null;
+
+    status("Cámara desactivada");
+}
+
+$("stop").onclick = stop;
+
+// Captura y procesamiento de la imagen.
+
+function scan() {
+
+    const video = $("v");
+
+    if (!stream || !video.videoWidth ||
+        $("f").value) return;
+
+    const canvas = $("crop");
+
+    const w = 900;
+
+    const h = Math.max(1, Math.round(
+        900 * video.videoHeight * 0.30 /
+        (video.videoWidth * 0.90)
+    ));
+
+    canvas.hidden = false;
+
+    canvas.width = w;
+    canvas.height = h;
+
+    const ctx = canvas.getContext("2d");
+
+    ctx.drawImage(
+        video,
+        video.videoWidth * 0.05,
+        video.videoHeight * 0.35,
+        video.videoWidth * 0.90,
+        video.videoHeight * 0.30,
+        0, 0, w, h
+    );
+
+    const image = ctx.getImageData(0, 0, w, h);
+
+    const pixels = image.data;
+
+    const mask = new Uint8Array(w * h);
+
+    const histogram = new Uint32Array(256);
+
+    const gray = new Uint8Array(w * h);
+
+    for (let i = 0; i < gray.length; i++) {
+
+        const j = i * 4;
+
+        gray[i] = Math.round(
+            0.299 * pixels[j] +
+            0.587 * pixels[j + 1] +
+            0.114 * pixels[j + 2]
+        );
+
+        histogram[gray[i]]++;
+    }
+
+    // Umbral automático de contraste.
+
+    let sum = 0;
+
+    for (let i = 0; i < 256; i++) {
+        sum += i * histogram[i];
+    }
+
+    let n = 0;
+    let s = 0;
+    let best = -1;
+    let threshold = 128;
+
+    for (let i = 0; i < 256; i++) {
+
+        n += histogram[i];
+        s += i * histogram[i];
+
+        if (!n || n === gray.length) continue;
+
+        const q = n * (gray.length - n) *
+            (
+                s / n -
+                (sum - s) / (gray.length - n)
+            ) ** 2;
+
+        if (q > best) {
+            best = q;
+            threshold = i;
+        }
+    }
+
+    for (let i = 0; i < mask.length; i++) {
+
+        mask[i] = gray[i] <= threshold ? 1 : 0;
+    }
+
+    // Eliminación básica de líneas horizontales.
+
+    for (let y = 0; y < h; y++) {
+
+        let total = 0;
+
+        for (let x = 0; x < w; x++) {
+            total += mask[y * w + x];
+        }
+
+        if (total > w * 0.65) {
+
+            mask.fill(0, y * w, (y + 1) * w);
+        }
+    }
+
+    // Separación de los números.
+
+    const columns = [];
+
+    for (let x = 0; x < w; x++) {
+
+        let total = 0;
+
+        for (let y = 0; y < h; y++) {
+            total += mask[y * w + x];
+        }
+
+        columns.push(total >= 2);
+    }
+
+    const runs = [];
+
+    for (let x = 0; x < w;) {
+
+        if (!columns[x]) {
+            x++;
+            continue;
+        }
+
+        const a = x;
+
+        while (x < w && columns[x]) x++;
+
+        if (x - a >= 3) {
+            runs.push([a, x]);
+        }
+    }
+
+    $("tiles").replaceChildren();
+
+    $("diag").textContent =
+        "Segmentos encontrados: " +
+        runs.length + " / 8";
+
+    if (runs.length !== 8) {
+
+        status(
+            "No se separaron ocho números. " +
+            "Ajusta distancia, luz y encuadre."
+        );
+
+        return;
+    }
+
+    let digits = "";
+    const margins = [];
+
+    for (const [a, b] of runs) {
+
+        let top = h;
+        let bottom = -1;
+
+        for (let y = 0; y < h; y++) {
+
+            for (let x = a; x < b; x++) {
+
+                if (mask[y * w + x]) {
+
+                    top = Math.min(top, y);
+
+                    bottom = Math.max(bottom, y);
+                }
+            }
+        }
+
+        if (bottom < top) return;
+
+        const ww = b - a;
+        const hh = bottom - top + 1;
+
+        const scale = 6 / Math.max(ww, hh);
+
+        const dw = Math.max(
+            1, Math.round(ww * scale)
+        );
+
+        const dh = Math.max(
+            1, Math.round(hh * scale)
+        );
+
+        const tile = document.createElement("canvas");
+
+        tile.width = 8;
+        tile.height = 8;
+
+        const tc = tile.getContext("2d");
+
+        const src = document.createElement("canvas");
+
+        src.width = ww;
+        src.height = hh;
+
+        const sc = src.getContext("2d");
+
+        const data = sc.createImageData(ww, hh);
+
+        for (let y = 0; y < hh; y++) {
+
+            for (let x = 0; x < ww; x++) {
+
+                const k = (y * ww + x) * 4;
+
+                const val =
+                    mask[(top + y) * w + a + x]
+                    ? 255 : 0;
+
+                data.data[k] = val;
+                data.data[k + 1] = val;
+                data.data[k + 2] = val;
+                data.data[k + 3] = 255;
+            }
+        }
+
+        sc.putImageData(data, 0, 0);
+
+        tc.fillStyle = "black";
+        tc.fillRect(0, 0, 8, 8);
+
+        tc.drawImage(
+            src,
+            Math.floor((8 - dw) / 2),
+            Math.floor((8 - dh) / 2),
+            dw, dh
+        );
+
+        const pix = tc.getImageData(
+            0, 0, 8, 8
+        ).data;
+
+        const features = Array.from(
+            { length: 64 },
+            (_, i) => pix[i * 4] / 255
+        );
+
+        const [digit, margin] = predict(features);
+
+        digits += digit;
+
+        margins.push(margin);
+
+        $("tiles").append(tile);
+    }
+
+    const folio = "B" + digits;
+
+    if (rows.includes(folio)) {
+
+        status(
+            "Posible duplicado. Cambia de folio."
+        );
+
+        return;
+    }
+
+    $("f").value = folio;
+
+    status(
+        "Folio sugerido. Verifica los ocho números."
+    );
+
+    $("diag").textContent +=
+        Math.min(...margins) < 1
+        ? " | Hay dígitos ambiguos."
+        : " | Revisión humana obligatoria.";
+}
+
+// Lectura individual.
+
+$("scan").onclick = () => {
+
+    try {
+        scan();
+    } catch (error) {
+        status("Error: " + error.message);
+    }
+};
+
+// Lectura continua.
+
+setInterval(() => {
+
+    if ($("auto").checked &&
+        Date.now() > pause &&
+        !$("f").value) {
+
+        try {
+            scan();
+        } catch (error) {
+            status("Error: " + error.message);
+        }
+    }
+
+}, 1200);
+
+// Recuperación de registros.
+
+try {
+
+    const saved = JSON.parse(
+        localStorage.getItem("demo5") || "[]"
+    );
+
+    if (Array.isArray(saved)) {
+
+        rows = saved.filter(
+            f => /^B\d{8}$/.test(f)
+        );
+    }
+
+} catch {
+    rows = [];
+}
+
+function render() {
+
+    $("count").textContent = rows.length;
+
+    $("list").replaceChildren(
+
+        ...rows.map(folio => {
+
+            const li = document.createElement("li");
+
+            li.textContent = folio;
+
+            return li;
+        })
+    );
+}
+
+render();
+
+function clear() {
+
+    $("f").value = "";
+
+    pause = Date.now() + 1800;
+
+    status("Coloca el siguiente folio");
+}
+
+$("clear").onclick = clear;
+
+// Guardar folios.
+
+$("save").onclick = () => {
+
+    const folio = $("f").value
+        .trim().toUpperCase();
+
+    if (!/^B\d{8}$/.test(folio)) {
+
+        status("Formato incorrecto: B y ocho números");
+
+        return;
+    }
+
+    if (rows.includes(folio)) {
+
+        status("Este siniestro ya fue registrado");
+
+        return;
+    }
+
+    rows.push(folio);
+
+    let persisted = true;
+
+    try {
+
+        localStorage.setItem(
+            "demo5",
+            JSON.stringify(rows)
+        );
+
+    } catch {
+
+        persisted = false;
+    }
+
+    render();
+
+    clear();
+
+    status(
+        "Guardado: " + folio +
+        (persisted
+            ? " | Coloca el siguiente"
+            : " | Temporal, descarga el CSV")
+    );
+};
+
+// Exportar a CSV.
+
+$("csv").onclick = () => {
+
+    if (!rows.length) {
+
+        status("No hay folios registrados");
+
+        return;
+    }
+
+    const file = new Blob(
+        ["SINIESTRO\n" + rows.join("\n")],
+        { type: "text/csv;charset=utf-8" }
+    );
+
+    const url = URL.createObjectURL(file);
+
+    const a = document.createElement("a");
+
+    a.href = url;
+
+    a.download = "siniestros.csv";
+
+    document.body.appendChild(a);
+
+    a.click();
+
+    a.remove();
+
+    setTimeout(
+        () => URL.revokeObjectURL(url),
+        3000
+    );
+};
+
+window.addEventListener("pagehide", stop);
+
+</script>
+</body>
+</html>
